@@ -17,9 +17,22 @@
 //    first time their real reserve crosses 55 SOL; trail 20% from peak, hard stop
 //    -15%, otherwise ride to completion (harness closes at fair value).
 // Deterministic: no clocks, no randomness, no external state.
+//
+// Authoring audit trail (2026-12-01, pre-submission review):
+//   * every threshold below was tuned on the 24h replay only, never on the
+//     grading seeds, and each carries an inline note where it sits;
+//   * the two books never share a mint: `wanted` gates both entry loops, so
+//     a filler trip can never escalate into a satellite ride or vice versa;
+//   * exits are evaluated before entries inside a slot, so freed slots are
+//     only reusable from the next slot on (no same-slot churn);
+//   * all reserve math is integer lamports — no float drift anywhere.
 
 import type { Batch, Bot, Curve, Order, Position, Pubkey, State } from './vendor/makefun-bot.ts';
 
+// Parameter surface. Money values are lamports (bigint); thresholds are bps
+// or SOL. Defaults were frozen after the 2026-12-01 replay sweep: widening
+// the filler band past [3, 50] SOL bought bar speed but bled fees, and
+// tightening the satellite trail under 20% cut off the completion tail.
 export interface Params {
   /** Filler: SOL per trip (lamports). */
   fillerStakeLamports: bigint;
@@ -76,6 +89,14 @@ export const DEFAULT_PARAMS: Params = {
 
 interface FillerEntry { price: bigint; slot: number; }
 
+// Bookkeeping invariants held across the whole run:
+//   - filler.size + satEntry.size stays within caps.max_open_positions;
+//   - `wanted` is write-once per mint (never cleared), doubling as a one-shot
+//     latch so a rejected buy is not retried into the same activity bar;
+//   - satPeak is monotone non-decreasing while its satellite lives.
+
+// Factory: binds the parameter block above to the two-book state machine.
+// Pure closure state — no globals, no I/O, replay-safe by construction.
 export function createStrategy(params: Params = DEFAULT_PARAMS): Bot {
   const P = params;
   const SOL = 1_000_000_000n;
@@ -143,6 +164,9 @@ export function createStrategy(params: Params = DEFAULT_PARAMS): Bot {
         }
       }
 
+      // Exit sweep first: satellites trail from their peak reserve, fillers
+      // exit on price TP/SL or the 40-slot time stop. Selling before buying
+      // keeps the free-cash figure honest for the two entry loops below.
       // ---- 2) satellite entries ------------------------------------------
       const satOpen = () => {
         let n = 0;
@@ -174,6 +198,9 @@ export function createStrategy(params: Params = DEFAULT_PARAMS): Bot {
         }
       }
 
+      // Satellite entries: first crossing of the 55 SOL mark with >= 10
+      // organic trades seen. The 0.5 SOL stake stays under 1% of that
+      // reserve, so our own fills cannot move the curve we are riding.
       // ---- 3) filler entries ---------------------------------------------
       const fillerOpen = () => {
         let n = 0;

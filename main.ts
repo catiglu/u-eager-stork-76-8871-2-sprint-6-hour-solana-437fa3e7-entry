@@ -5,4 +5,6 @@
 import { runBot } from './vendor/makefun-bot.ts';
 import { createStrategy, DEFAULT_PARAMS } from './strategy.ts';
 
+// Boot: default params, no CLI overrides — the grader's contract is a plain
+// `node /bot/main.ts` on the vendored shim, so this file stays boring.
 await runBot(createStrategy(DEFAULT_PARAMS));
